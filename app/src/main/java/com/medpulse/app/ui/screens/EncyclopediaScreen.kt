@@ -367,6 +367,20 @@ fun EncyclopediaScreen(
                     }
                 }
 
+                DetailSection(title = "Who Should Avoid") {
+                    inspectedMedicine.whoShouldAvoidList().forEach { item ->
+                        Text("• $item", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                DetailSection(title = "Prescription Requirement") {
+                    Text(
+                        inspectedMedicine.prescriptionRequirementLabel(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 DetailSection(title = strings.ifMissedDoseTitle) {
                     Text(inspectedMedicine.missedDoseGuidance, style = MaterialTheme.typography.bodySmall)
                 }

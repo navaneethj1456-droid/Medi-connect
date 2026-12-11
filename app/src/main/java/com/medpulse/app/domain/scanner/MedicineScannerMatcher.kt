@@ -35,6 +35,19 @@ data class MatchedMedicineCandidate(
     val scheduleHint: PrescriptionScheduleHint? = null
 )
 
+data class PackagingDetails(
+    val expiryDate: String? = null,
+    val mfgDate: String? = null,
+    val batchNumber: String? = null,
+    val manufacturer: String? = null,
+    val prescriptionLabelOnBox: String? = null,
+    val mrp: String? = null
+) {
+    fun hasAnyDetails(): Boolean = listOfNotNull(
+        expiryDate, mfgDate, batchNumber, manufacturer, prescriptionLabelOnBox, mrp
+    ).isNotEmpty()
+}
+
 data class ScanAnalysisResult(
     val rawText: String,
     val matches: List<MatchedMedicineCandidate>,
@@ -42,10 +55,27 @@ data class ScanAnalysisResult(
     val suggestedCustomName: String?,
     val extractedCompositions: List<ExtractedCompositionItem> = emptyList(),
     val overallScheduleHint: PrescriptionScheduleHint? = null,
-    val isLikelyPrescription: Boolean = false
-)
+    val isLikelyPrescription: Boolean = false,
+    val packagingDetails: PackagingDetails = PackagingDetails()
+) {
+    val isConfidentMatch: Boolean
+        get() = matches.isNotEmpty() && matches.first().confidencePercent >= CONFIDENT_MATCH_THRESHOLD
+
+    val confidentMatches: List<MatchedMedicineCandidate>
+        get() = matches.filter { it.confidencePercent >= CONFIDENT_MATCH_THRESHOLD }
+
+    val uncertainMatches: List<MatchedMedicineCandidate>
+        get() = matches.filter { it.confidencePercent < CONFIDENT_MATCH_THRESHOLD }
+
+    companion object {
+        const val CONFIDENT_MATCH_THRESHOLD = 85
+    }
+}
 
 object MedicineScannerMatcher {
+
+    const val MEDICAL_SAFETY_INSTRUCTION =
+        "AI-powered recognition is for informational reference only. Never recommend or take a dosage without consulting a qualified doctor or pharmacist."
 
     private val dosageRegex = Regex(
         pattern = """\b(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|iu|%)\b""",
@@ -324,6 +354,7 @@ object MedicineScannerMatcher {
         val extractedCompositions = extractCompositions(cleaned)
         val overallScheduleHint = extractScheduleHint(cleaned)
         val isLikelyPrescription = detectPrescriptionContext(cleaned, sortedMatches.size)
+        val packagingDetails = extractPackagingDetails(cleaned)
 
         return ScanAnalysisResult(
             rawText = cleaned,
@@ -332,7 +363,78 @@ object MedicineScannerMatcher {
             suggestedCustomName = suggestedCustomName,
             extractedCompositions = extractedCompositions,
             overallScheduleHint = overallScheduleHint,
-            isLikelyPrescription = isLikelyPrescription
+            isLikelyPrescription = isLikelyPrescription,
+            packagingDetails = packagingDetails
+        )
+    }
+
+    fun extractPackagingDetails(rawText: String): PackagingDetails {
+        if (rawText.isBlank()) return PackagingDetails()
+
+        val expRegex = Regex(
+            """(?:EXP(?:IRY)?(?:\s*(?:DT|DATE))?|USE\s+BEFORE|BEST\s+BEFORE)[\s.:/-]*([A-Za-z]{3,9}[\s./-]*(?:20)?\d{2}|(?:0?[1-9]|1[0-2])[\s./-]+(?:20)?\d{2,4})""",
+            RegexOption.IGNORE_CASE
+        )
+        val mfgDateRegex = Regex(
+            """M(?:FG|FD)(?:\s*(?:DT|DATE))?[\s.:/-]*([A-Za-z]{3,9}[\s./-]*(?:20)?\d{2}|(?:0?[1-9]|1[0-2])[\s./-]+(?:20)?\d{2,4})""",
+            RegexOption.IGNORE_CASE
+        )
+        val batchRegex = Regex(
+            """(?:BATCH(?:\s*NO\.?)?|B\.?\s*NO\.?|LOT(?:\s*NO\.?)?)[\s.:/-]*([A-Za-z0-9-]{3,16})""",
+            RegexOption.IGNORE_CASE
+        )
+        val mrpRegex = Regex(
+            """M\.?R\.?P\.?[\s.:/-]*(?:RS\.?|₹|INR)?\s*(\d+(?:\.\d{1,2})?)""",
+            RegexOption.IGNORE_CASE
+        )
+        val rxBoxRegex = Regex(
+            """(?:SCHEDULE\s+H1?\b(?:\s+PRESCRIPTION\s+DRUG)?|RX\s+ONLY\b|NOT\s+TO\s+BE\s+SOLD\s+BY\s+RETAIL\s+WITHOUT\s+(?:THE\s+)?PRESCRIPTION)""",
+            RegexOption.IGNORE_CASE
+        )
+        val mfgCompanyRegex = Regex(
+            """(?:Manufactured|Mfg\.?|Marketed|Mkt\.?)\s*(?:in\s+[A-Za-z]+\s*)?(?:by)[:\s-]*(.+)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        val expiryDate = expRegex.find(rawText)?.groupValues?.get(1)?.trim()
+        val mfgDate = mfgDateRegex.find(rawText)?.groupValues?.get(1)?.trim()
+        val batchNumber = batchRegex.find(rawText)?.groupValues?.get(1)?.trim()
+        val mrp = mrpRegex.find(rawText)?.groupValues?.get(1)?.trim()?.let { "₹$it" }
+        val rxLabel = rxBoxRegex.find(rawText)?.value?.trim()
+
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        var manufacturer: String? = null
+        for ((idx, line) in lines.withIndex()) {
+            val match = mfgCompanyRegex.find(line)
+            if (match != null) {
+                val tail = match.groupValues[1].trim(' ', ':', '-', '.')
+                manufacturer = if (tail.length >= 3) {
+                    tail.take(64)
+                } else {
+                    lines.getOrNull(idx + 1)?.take(64)
+                }
+                if (!manufacturer.isNullOrBlank()) break
+            }
+        }
+        if (manufacturer == null) {
+            val knownCompanies = listOf(
+                "Micro Labs", "Cipla", "Sun Pharma", "Dr. Reddy", "Abbott",
+                "GlaxoSmithKline", "GSK", "Mankind", "Lupin", "Alkem",
+                "Torrent", "Zydus", "Aristo", "Glenmark", "Pfizer", "Sanofi",
+                "Novartis", "Ipca", "Intas", "Macleods"
+            )
+            manufacturer = lines.firstOrNull { line ->
+                knownCompanies.any { co -> line.contains(co, ignoreCase = true) }
+            }?.take(64)
+        }
+
+        return PackagingDetails(
+            expiryDate = expiryDate,
+            mfgDate = mfgDate,
+            batchNumber = batchNumber,
+            manufacturer = manufacturer,
+            prescriptionLabelOnBox = rxLabel,
+            mrp = mrp
         )
     }
 

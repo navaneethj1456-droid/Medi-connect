@@ -61,11 +61,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -78,6 +80,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,11 +112,13 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.medpulse.app.data.encyclopedia.MedicineEncyclopedia
 import com.medpulse.app.domain.i18n.LocalAppStrings
 import com.medpulse.app.domain.model.MedicineInfo
 import com.medpulse.app.domain.scanner.MatchedMedicineCandidate
 import com.medpulse.app.domain.scanner.MedicineScannerMatcher
 import com.medpulse.app.domain.scanner.OcrLineInfo
+import com.medpulse.app.domain.scanner.PackagingDetails
 import com.medpulse.app.domain.scanner.ScanAnalysisResult
 import com.medpulse.app.ui.components.FoodTimingBadge
 import kotlinx.coroutines.Dispatchers
@@ -216,7 +222,7 @@ fun TabletScannerDialog(
                     )
                 }.onSuccess { result ->
                     scanResult = result
-                    expandResultsFull = result.matches.isNotEmpty() || result.isLikelyPrescription
+                    expandResultsFull = result.isConfidentMatch || result.isLikelyPrescription || result.rawText.isNotBlank()
                 }.onFailure { e ->
                     errorMessage = "Could not scan photo: ${e.message}"
                 }
@@ -466,7 +472,7 @@ fun TabletScannerDialog(
 
                 // Center Viewfinder Frame + Zoom & Focus Controls (hidden when full details expanded)
                 if (hasCameraPermission && !expandResultsFull) {
-                    val hasMatch = scanResult?.matches?.isNotEmpty() == true
+                    val hasMatch = scanResult?.isConfidentMatch == true
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -620,7 +626,7 @@ fun TabletScannerDialog(
                                                         )
                                                     }.onSuccess { result ->
                                                         scanResult = result
-                                                        expandResultsFull = result.matches.isNotEmpty() || result.isLikelyPrescription
+                                                        expandResultsFull = result.isConfidentMatch || result.isLikelyPrescription || result.rawText.isNotBlank()
                                                     }.onFailure { e ->
                                                         errorMessage = "Scan failed: ${e.message}"
                                                     }
@@ -708,6 +714,35 @@ private fun ScanResultDetailsSection(
 ) {
     val strings = LocalAppStrings.current
     var showRawOcr by remember(result.rawText) { mutableStateOf(false) }
+    var userVerifiedMedicine by remember(result.rawText) { mutableStateOf<MedicineInfo?>(null) }
+    var verifiedNameInput by remember(result.rawText) {
+        mutableStateOf(
+            result.suggestedCustomName
+                ?: result.uncertainMatches.firstOrNull()?.matchedTerm
+                ?: ""
+        )
+    }
+
+    val verifiedCandidateList = remember(result, userVerifiedMedicine) {
+        val verified = userVerifiedMedicine
+        if (verified != null) {
+            listOf(
+                MatchedMedicineCandidate(
+                    medicine = verified,
+                    score = 100,
+                    matchedTerm = "Verified by user",
+                    confidencePercent = 100,
+                    lineDosage = result.detectedDosage,
+                    scheduleHint = result.overallScheduleHint
+                )
+            )
+        } else if (result.isConfidentMatch) {
+            val count = if (result.isLikelyPrescription) 5 else 3
+            result.confidentMatches.take(count)
+        } else {
+            emptyList()
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -716,23 +751,25 @@ private fun ScanResultDetailsSection(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val heading = when {
-                result.isLikelyPrescription && result.matches.isNotEmpty() ->
-                    "Prescription Detected (${result.matches.size} ${if (result.matches.size == 1) "medicine" else "medicines"})"
-                result.matches.isNotEmpty() ->
-                    "Medicine Identified (${result.matches.first().confidencePercent}% confidence)"
+                userVerifiedMedicine != null ->
+                    "Verified Medicine Details"
+                result.isLikelyPrescription && result.isConfidentMatch ->
+                    "Prescription Identified (${result.confidentMatches.size} ${if (result.confidentMatches.size == 1) "medicine" else "medicines"})"
+                result.isConfidentMatch ->
+                    "Medicine Identified (${result.confidentMatches.first().confidencePercent}% confidence)"
                 else ->
-                    "Box / Label Scanned"
+                    "Verify Medicine Name Required"
             }
             Text(
                 text = heading,
                 style = MaterialTheme.typography.titleSmall,
-                color = if (result.matches.isNotEmpty()) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.secondary,
+                color = if (verifiedCandidateList.isNotEmpty()) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error,
                 fontWeight = FontWeight.Bold
             )
             if (result.detectedDosage != null) {
                 Text(
-                    text = "Detected Strength: ${result.detectedDosage}",
+                    text = "Detected Strength on Label: ${result.detectedDosage}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -746,6 +783,31 @@ private fun ScanResultDetailsSection(
             )
             Spacer(Modifier.width(4.dp))
             Text(if (expanded) "Show Camera" else "Full Screen")
+        }
+    }
+
+    // Mandatory medical advice & AI recognition disclaimer
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = MedicineScannerMatcher.MEDICAL_SAFETY_INSTRUCTION,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
         }
     }
 
@@ -787,71 +849,156 @@ private fun ScanResultDetailsSection(
         }
     }
 
-    // Extracted active composition / "What's in it" directly from box label OCR
-    if (result.extractedCompositions.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "What's Printed Inside (Extracted Composition):",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                result.extractedCompositions.forEach { item ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = listOfNotNull(item.ingredient, item.strength).joinToString(" • "),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+    if (verifiedCandidateList.isNotEmpty()) {
+        if (userVerifiedMedicine != null) {
+            TextButton(onClick = { userVerifiedMedicine = null }) {
+                Text("Change / Verify Different Medicine Name")
             }
         }
-    }
-
-    if (result.matches.isNotEmpty()) {
-        val displayCount = if (result.isLikelyPrescription) 5 else 3
-        result.matches.take(displayCount).forEachIndexed { idx, candidate ->
+        verifiedCandidateList.forEachIndexed { idx, candidate ->
             ScannedMedicineDetailCard(
                 candidate = candidate,
                 fallbackDosage = result.detectedDosage,
+                extractedCompositions = result.extractedCompositions,
+                packagingDetails = result.packagingDetails,
                 isPrimary = idx == 0,
                 onInspectMedicine = onInspectMedicine,
                 onUseMatchedMedicine = onUseMatchedMedicine
             )
         }
     } else {
-        if (result.rawText.isNotBlank()) {
-            Text(
-                text = "Not in built-in catalog yet. Below is what the camera read — tap the button to add it directly to your medication schedule.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            Text(
-                text = "No readable text detected yet. Turn on Flash, try 2x/3x zoom on the medicine name, or tap Focus directly on the box/strip.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-
-        val customName = result.suggestedCustomName
-        if (!customName.isNullOrBlank()) {
-            Button(
-                onClick = { onUseCustomScan(customName, result.detectedDosage) },
-                modifier = Modifier.fillMaxWidth()
+        // Confidence gate: do NOT output guessed medicine info when uncertain — ask user to verify first
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+            ),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.AddAlert, contentDescription = null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Add \"$customName\" to Schedule")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = if (result.rawText.isBlank()) {
+                            "No Readable Medicine Text Found"
+                        } else {
+                            "Uncertain Recognition — Please Verify Name"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Text(
+                    text = if (result.rawText.isBlank()) {
+                        "Turn on Flash, move closer with 2x/3x zoom, or tap Focus directly on the brand name or box flap — or enter the medicine name below to verify it safely."
+                    } else {
+                        "This medicine could not be identified with high confidence from the scanned image. To prevent incorrect medical information, please confirm or type the exact name from the box or prescription below."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                OutlinedTextField(
+                    value = verifiedNameInput,
+                    onValueChange = { verifiedNameInput = it },
+                    label = { Text("Verify or Enter Medicine / Brand Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Suggestions from uncertain OCR candidates + live encyclopedia search
+                val suggestions = remember(verifiedNameInput, result) {
+                    val searchHits = if (verifiedNameInput.trim().length >= 2) {
+                        MedicineEncyclopedia.search(verifiedNameInput.trim()).take(4)
+                    } else {
+                        emptyList()
+                    }
+                    (result.uncertainMatches.map { it.medicine } + searchHits).distinctBy { it.id }.take(5)
+                }
+
+                if (suggestions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Possible matches — tap to confirm if this is your medicine:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            suggestions.forEach { med ->
+                                SuggestionChip(
+                                    onClick = { userVerifiedMedicine = med },
+                                    icon = {
+                                        Icon(
+                                            Icons.Default.VerifiedUser,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text("${med.genericName} (${med.brandExamples.firstOrNull().orEmpty()})")
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (result.extractedCompositions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Printed Composition Detected:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            result.extractedCompositions.forEach { item ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = listOfNotNull(item.ingredient, item.strength).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (result.packagingDetails.hasAnyDetails()) {
+                    PackagingDetailsBlock(packagingDetails = result.packagingDetails)
+                }
+
+                val cleanVerified = verifiedNameInput.trim()
+                if (cleanVerified.isNotBlank()) {
+                    Button(
+                        onClick = { onUseCustomScan(cleanVerified, result.detectedDosage) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AddAlert, contentDescription = null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Confirm \"$cleanVerified\" & Add to Schedule")
+                    }
+                }
             }
         }
     }
@@ -881,6 +1028,8 @@ private fun ScanResultDetailsSection(
 private fun ScannedMedicineDetailCard(
     candidate: MatchedMedicineCandidate,
     fallbackDosage: String?,
+    extractedCompositions: List<com.medpulse.app.domain.scanner.ExtractedCompositionItem>,
+    packagingDetails: PackagingDetails,
     isPrimary: Boolean,
     onInspectMedicine: (MedicineInfo) -> Unit,
     onUseMatchedMedicine: (medicine: MedicineInfo, detectedDosage: String?) -> Unit
@@ -888,12 +1037,12 @@ private fun ScannedMedicineDetailCard(
     val strings = LocalAppStrings.current
     val med = candidate.medicine
     val effectiveDosage = candidate.lineDosage ?: fallbackDosage
-    var showSafetyDetails by remember(med.id) { mutableStateOf(isPrimary) }
+    val requiresRx = med.requiresDoctorPrescription() || !packagingDetails.prescriptionLabelOnBox.isNullOrBlank()
 
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (isPrimary) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
             } else {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
             }
@@ -905,8 +1054,9 @@ private fun ScannedMedicineDetailCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
+            // 1. MEDICINE NAME & BRAND NAME
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -914,14 +1064,25 @@ private fun ScannedMedicineDetailCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
+                        text = "1. Medicine & Brand Name",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
                         text = med.genericName,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Matched '${candidate.matchedTerm}' • ${med.drugClass} • ${med.defaultForm.displayName}",
+                        text = "Matched '${candidate.matchedTerm}' • ${med.drugClass} (${med.defaultForm.displayName})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Common Brands: ${med.brandExamples.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
                     )
                 }
                 Surface(
@@ -938,37 +1099,16 @@ private fun ScannedMedicineDetailCard(
                 }
             }
 
-            if (effectiveDosage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = "Detected Strength: $effectiveDosage",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
+            HorizontalDivider()
 
-            Text(
-                text = med.summary,
-                style = MaterialTheme.typography.bodySmall
-            )
-
-            // 1. WHAT'S IN IT (Active Ingredients + Common Brands)
+            // 2. ACTIVE INGREDIENTS & COMPOSITION
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.Medication, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "What's In It (Active Ingredients)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Text(
+                    text = "2. Active Ingredients & Composition",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -981,25 +1121,39 @@ private fun ScannedMedicineDetailCard(
                             Text(
                                 text = ing,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    extractedCompositions.forEach { item ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "Printed: ${listOfNotNull(item.ingredient, item.strength).joinToString(" ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
-                Text(
-                    text = "Common Brands: ${med.brandExamples.joinToString(", ")}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
 
             HorizontalDivider()
 
-            // 2. USED FOR
+            // 3. WHAT THE MEDICINE IS USED FOR
+            NumberedDetailBlock(
+                heading = "3. What This Medicine Is Used For",
+                body = med.summary
+            )
+
+            // 4. DISEASES OR CONDITIONS IT TREATS
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = strings.usedForTitle,
+                    text = "4. Diseases & Conditions It Treats",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -1025,15 +1179,21 @@ private fun ScannedMedicineDetailCard(
 
             HorizontalDivider()
 
-            // 3. WHEN & HOW TO TAKE
+            // 5. RECOMMENDED DOSAGE & HOW TO TAKE IT
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = strings.howWhenTakeTitle,
+                    text = "5. Dosage Reference & How To Take It",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                FoodTimingBadge(foodTiming = med.foodTiming)
+                if (effectiveDosage != null) {
+                    Text(
+                        text = "Detected Label Strength: $effectiveDosage",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 candidate.scheduleHint?.let { hint ->
                     val summary = hint.formatSummary()
                     if (summary.isNotBlank()) {
@@ -1042,7 +1202,7 @@ private fun ScannedMedicineDetailCard(
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = "Prescription Schedule: $summary",
+                                text = "Prescription Schedule Detected: $summary",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1052,72 +1212,134 @@ private fun ScannedMedicineDetailCard(
                     }
                 }
                 Text(
-                    text = "${med.foodTiming.detailedInstruction} ${med.howAndWhenToTake}",
+                    text = "How to take: ${med.howAndWhenToTake}",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
-                    text = "${strings.typicalDosageTitle}: ${med.typicalDosage}",
+                    text = "Standard Reference Dosage (follow doctor's advice): ${med.typicalDosage}",
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            TextButton(onClick = { showSafetyDetails = !showSafetyDetails }) {
-                Icon(Icons.Default.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (showSafetyDetails) "Hide Precautions & Warnings" else "Show Precautions, Avoid With & Side Effects")
+            // 6. WHEN TO TAKE IT (BEFORE OR AFTER FOOD)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "6. When To Take It (Before or After Food)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FoodTimingBadge(foodTiming = med.foodTiming)
+                Text(
+                    text = med.foodTiming.detailedInstruction,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
-            if (showSafetyDetails) {
+            HorizontalDivider()
+
+            // 7. POSSIBLE SIDE EFFECTS
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "7. Possible Side Effects",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Common: ${med.commonSideEffects.joinToString(" • ")}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (med.seriousWarnings.isNotEmpty()) {
+                    Text(
+                        text = "Seek Immediate Care If: ${med.seriousWarnings.joinToString(" • ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            // 8. WARNINGS AND PRECAUTIONS
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "8. Warnings & Precautions",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+                med.precautions.forEach { prec ->
+                    Text("• $prec", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    text = "Missed Dose: ${med.missedDoseGuidance}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // 9. WHO SHOULD AVOID TAKING THIS MEDICINE
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "9. Who Should Avoid Taking This Medicine",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+                med.whoShouldAvoidList().forEach { group ->
+                    Text("• $group", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            // 10. DRUG INTERACTIONS WITH OTHER MEDICINES
+            NumberedDetailBlock(
+                heading = "10. Drug Interactions (Avoid Mixing With)",
+                body = if (med.avoidWith.isNotEmpty()) {
+                    med.avoidWith.joinToString(" • ")
+                } else {
+                    "Always review your full medicine list with a pharmacist or doctor."
+                }
+            )
+
+            // 11. STORAGE INSTRUCTIONS
+            NumberedDetailBlock(
+                heading = "11. Storage Instructions",
+                body = med.storageInstructions
+            )
+
+            // 12. EXPIRY DATE & MANUFACTURING DETAILS
+            PackagingDetailsBlock(packagingDetails = packagingDetails)
+
+            // 13. PRESCRIPTION REQUIREMENT
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "13. Doctor's Prescription Requirement",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    color = if (requiresRx) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = strings.precautionsTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        med.precautions.forEach { prec ->
-                            Text("• $prec", style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (med.avoidWith.isNotEmpty()) {
-                            Text(
-                                text = "${strings.avoidWithTitle}: ${med.avoidWith.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold
+                    Text(
+                        text = buildString {
+                            append(
+                                if (requiresRx) "Yes — Doctor's Prescription Required (Rx)"
+                                else med.prescriptionRequirementLabel()
                             )
-                        }
-                        if (med.commonSideEffects.isNotEmpty()) {
-                            Text(
-                                text = "${strings.commonSideEffectsTitle}: ${med.commonSideEffects.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (med.seriousWarnings.isNotEmpty()) {
-                            Text(
-                                text = "Serious Warnings: ${med.seriousWarnings.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Text(
-                            text = "Missed Dose: ${med.missedDoseGuidance}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Storage: ${med.storageInstructions}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                            packagingDetails.prescriptionLabelOnBox?.let { boxRx ->
+                                append(" • Box states: $boxRx")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (requiresRx) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
                 }
             }
 
@@ -1140,6 +1362,76 @@ private fun ScannedMedicineDetailCard(
                     Icon(Icons.Default.AddAlert, contentDescription = null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(strings.scheduleCta)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberedDetailBlock(heading: String, body: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = heading,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+@Composable
+private fun PackagingDetailsBlock(packagingDetails: PackagingDetails) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = "12. Expiry Date & Manufacturing Details (From Scan)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        if (!packagingDetails.hasAnyDetails()) {
+            Text(
+                text = "Not clearly visible in this scan — check the stamped foil edge or side flap of the box for Expiry Date, Mfg Date, and Batch No.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Expiry Date: ${packagingDetails.expiryDate ?: "Not visible in scan"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (packagingDetails.expiryDate != null) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                    Text(
+                        text = "Mfg Date: ${packagingDetails.mfgDate ?: "Not visible in scan"}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Batch / Lot No.: ${packagingDetails.batchNumber ?: "Not visible in scan"}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Manufacturer: ${packagingDetails.manufacturer ?: "Not visible in scan"}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (packagingDetails.mrp != null) {
+                        Text(
+                            text = "Printed MRP: ${packagingDetails.mrp}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         }

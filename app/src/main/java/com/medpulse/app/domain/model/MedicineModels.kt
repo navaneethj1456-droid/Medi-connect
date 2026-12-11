@@ -90,8 +90,81 @@ data class MedicineInfo(
     val avoidWith: List<String>,
     val missedDoseGuidance: String,
     val storageInstructions: String,
-    val defaultForm: MedicineForm = MedicineForm.TABLET
-)
+    val defaultForm: MedicineForm = MedicineForm.TABLET,
+    val prescriptionRequired: Boolean? = null,
+    val explicitWhoShouldAvoid: List<String> = emptyList()
+) {
+    fun requiresDoctorPrescription(): Boolean {
+        prescriptionRequired?.let { return it }
+        if (id in otcWhitelistIds) return false
+        if (id in rxRequiredIds) return true
+        return when (category) {
+            MedicineCategory.ANTIBIOTIC,
+            MedicineCategory.HEART_AND_BP,
+            MedicineCategory.DIABETES,
+            MedicineCategory.CHOLESTEROL,
+            MedicineCategory.THYROID,
+            MedicineCategory.MENTAL_HEALTH -> true
+            MedicineCategory.VITAMINS_AND_MINERALS,
+            MedicineCategory.EYE_EAR_CARE,
+            MedicineCategory.FIRST_AID_AND_ORS -> false
+            MedicineCategory.PAIN_AND_FEVER,
+            MedicineCategory.STOMACH_AND_GUT,
+            MedicineCategory.ALLERGY_AND_RESPIRATORY,
+            MedicineCategory.SKIN_AND_TOPICAL -> true
+        }
+    }
+
+    fun prescriptionRequirementLabel(): String =
+        if (requiresDoctorPrescription()) {
+            "Yes — Doctor's Prescription Required (Rx)"
+        } else {
+            "No (Usually Over-the-Counter / Pharmacist Advice)"
+        }
+
+    fun whoShouldAvoidList(): List<String> {
+        val items = linkedSetOf<String>()
+        items.addAll(explicitWhoShouldAvoid)
+        val primaryIng = activeIngredients.firstOrNull() ?: genericName
+        items.add("People allergic or hypersensitive to $primaryIng or $drugClass medicines.")
+
+        val avoidKeywords = listOf(
+            "pregnan", "lactat", "breastfeed", "child", "reye", "liver", "hepatic",
+            "kidney", "renal", "ulcer", "bleeding", "asthma", "heart", "qt",
+            "glaucoma", "allergy", "allergic", "penicillin", "alcohol"
+        )
+        (precautions + seriousWarnings).forEach { note ->
+            val lower = note.lowercase()
+            if (avoidKeywords.any { lower.contains(it) }) {
+                items.add(note)
+            }
+        }
+        if (avoidWith.any { it.contains("Pregnancy", ignoreCase = true) }) {
+            items.add("Pregnant women unless specifically prescribed by an obstetrician.")
+        }
+        return items.toList()
+    }
+
+    companion object {
+        private val otcWhitelistIds = setOf(
+            "paracetamol", "cetirizine", "loratadine", "famotidine",
+            "ors_zinc", "loperamide", "lactulose", "cough_syrup_combo",
+            "antacid_gel", "cmc_eye_drops", "clotrimazole_cream",
+            "melatonin", "cold_flu_combo", "vitamin_d3", "vitamin_b12",
+            "ferrous_sulfate", "calcium_vitd", "vitamin_c", "b_complex",
+            "folic_acid", "multivitamin_zinc"
+        )
+
+        private val rxRequiredIds = setOf(
+            "aspirin_low", "ibuprofen", "diclofenac", "naproxen",
+            "aceclofenac_paracetamol", "mefenamic_dicyclomine",
+            "omeprazole", "pantoprazole", "pantoprazole_domperidone", "domperidone",
+            "ondansetron", "montelukast", "montelukast_levocetirizine",
+            "salbutamol", "budesonide_formoterol", "ambroxol_levosalbutamol_syrup",
+            "prednisolone", "fluconazole", "albendazole", "mupirocin_ointment"
+        )
+    }
+}
 
 data class SafetyAlert(
     val id: String,

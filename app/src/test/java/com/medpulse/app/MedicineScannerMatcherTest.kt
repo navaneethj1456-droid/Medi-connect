@@ -117,4 +117,35 @@ class MedicineScannerMatcherTest {
         assertEquals("1-0-0", pand.scheduleHint?.frequencyCode)
         assertTrue(pand.scheduleHint?.foodTimingText?.contains("Empty stomach") == true)
     }
+
+    @Test
+    fun extractsExpiryMfgBatchManufacturerAndScheduleHFromBoxOcr() {
+        val ocr = """
+            SCHEDULE H PRESCRIPTION DRUG
+            Dolo-650
+            Paracetamol Tablets IP 650 mg
+            B.No.: DL2409X  MFG: 09/2025  EXP: 08/2028
+            M.R.P. Rs. 34.50
+            Mfg. by: Micro Labs Ltd.
+        """.trimIndent()
+        val result = MedicineScannerMatcher.analyzeText(ocr)
+        assertTrue(result.isConfidentMatch)
+        assertEquals("paracetamol", result.matches.first().medicine.id)
+        assertEquals("08/2028", result.packagingDetails.expiryDate)
+        assertEquals("09/2025", result.packagingDetails.mfgDate)
+        assertEquals("DL2409X", result.packagingDetails.batchNumber)
+        assertTrue(result.packagingDetails.manufacturer?.contains("Micro Labs") == true)
+        assertTrue(result.packagingDetails.prescriptionLabelOnBox?.contains("SCHEDULE H", ignoreCase = true) == true)
+        assertEquals("₹34.50", result.packagingDetails.mrp)
+    }
+
+    @Test
+    fun flagsLowConfidenceFuzzyGuessForUserVerification() {
+        // Blurry OCR with single-character typo (Score 76 -> Confidence 76 < 85 threshold)
+        val ocr = "CardioxPlus Metformn"
+        val result = MedicineScannerMatcher.analyzeText(ocr)
+        assertTrue(result.matches.isNotEmpty())
+        assertTrue(!result.isConfidentMatch)
+        assertTrue(result.uncertainMatches.isNotEmpty())
+    }
 }

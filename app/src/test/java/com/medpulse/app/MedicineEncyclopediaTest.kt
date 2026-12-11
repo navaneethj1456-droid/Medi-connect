@@ -43,4 +43,16 @@ class MedicineEncyclopediaTest {
         assertFalse(antibiotics.isEmpty())
         assertTrue(antibiotics.all { it.category == MedicineCategory.ANTIBIOTIC })
     }
+
+    @Test
+    fun allEntriesProvideWhoShouldAvoidAndPrescriptionClassification() {
+        for (med in MedicineEncyclopedia.allMedicines) {
+            assertTrue("Missing whoShouldAvoid for ${med.id}", med.whoShouldAvoidList().isNotEmpty())
+            assertTrue("Blank prescription label for ${med.id}", med.prescriptionRequirementLabel().isNotBlank())
+        }
+        assertTrue(MedicineEncyclopedia.findById("amoxicillin")!!.requiresDoctorPrescription())
+        assertTrue(MedicineEncyclopedia.findById("atorvastatin")!!.requiresDoctorPrescription())
+        assertFalse(MedicineEncyclopedia.findById("paracetamol")!!.requiresDoctorPrescription())
+        assertFalse(MedicineEncyclopedia.findById("ors_zinc")!!.requiresDoctorPrescription())
+    }
 }
