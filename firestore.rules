@@ -1,0 +1,199 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Database: (default) (Cloud Firestore Standard Edition)
+// App: MediConnect
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - userId: string (required, immutable, must equal {userId}, 1..128 chars)
+//   - fullName: string (required, 1..100 chars)
+//   - email: string (required, 0..150 chars)
+//   - phone: string (required, 0..30 chars)
+//   - createdAtEpochMs: int (required, immutable, >= 0)
+//   - lastLoginAtEpochMs: int (required, >= 0)
+//
+// Collection: feedback
+// Document ID: {feedbackId} (auto-generated or client-assigned ID)
+// Fields:
+//   - userId: string (required, must equal request.auth.uid on create, 1..128 chars)
+//   - userName: string (required, 1..100 chars)
+//   - userEmail: string (required, 0..150 chars)
+//   - rating: int (required, 1..5)
+//   - topic: string (required, 1..60 chars)
+//   - comment: string (required, 0..1500 chars)
+//   - appVersion: string (required, 0..30 chars)
+//   - submittedAtEpochMs: int (required, >= 0)
+//
+// Collection: config
+// Document ID: appRelease
+// Fields:
+//   - apkUrl: string (required, 0..500 chars)
+//   - versionName: string (required, 0..40 chars)
+//   - releaseNotes: string (required, 0..1000 chars)
+//   - updatedAtEpochMs: int (required, >= 0)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user is the verified MediConnect admin
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == "navaneeth.j1456@gmail.com";
+    }
+
+    // Check if the authenticated user owns the user document
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Validate the users/{userId} document schema, types, and bounds
+    function isValidUser(data) {
+      let allowedKeys = [
+        'userId',
+        'fullName',
+        'email',
+        'phone',
+        'createdAtEpochMs',
+        'lastLoginAtEpochMs'
+      ];
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(allowedKeys) &&
+        data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.fullName is string &&
+        data.fullName.size() >= 1 &&
+        data.fullName.size() <= 100 &&
+        data.email is string &&
+        data.email.size() <= 150 &&
+        data.phone is string &&
+        data.phone.size() <= 30 &&
+        data.createdAtEpochMs is int &&
+        data.createdAtEpochMs >= 0 &&
+        data.lastLoginAtEpochMs is int &&
+        data.lastLoginAtEpochMs >= 0;
+    }
+
+    // Validate the feedback/{feedbackId} document schema, types, and bounds
+    function isValidFeedback(data) {
+      let allowedKeys = [
+        'userId',
+        'userName',
+        'userEmail',
+        'rating',
+        'topic',
+        'comment',
+        'appVersion',
+        'submittedAtEpochMs'
+      ];
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(allowedKeys) &&
+        data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userName is string &&
+        data.userName.size() >= 1 &&
+        data.userName.size() <= 100 &&
+        data.userEmail is string &&
+        data.userEmail.size() <= 150 &&
+        data.rating is int &&
+        data.rating >= 1 &&
+        data.rating <= 5 &&
+        data.topic is string &&
+        data.topic.size() >= 1 &&
+        data.topic.size() <= 60 &&
+        data.comment is string &&
+        data.comment.size() <= 1500 &&
+        data.appVersion is string &&
+        data.appVersion.size() <= 30 &&
+        data.submittedAtEpochMs is int &&
+        data.submittedAtEpochMs >= 0;
+    }
+
+    // Validate the config/appRelease document schema, types, and bounds
+    function isValidAppRelease(data) {
+      let allowedKeys = [
+        'apkUrl',
+        'versionName',
+        'releaseNotes',
+        'updatedAtEpochMs'
+      ];
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(allowedKeys) &&
+        data.apkUrl is string &&
+        data.apkUrl.size() <= 500 &&
+        data.versionName is string &&
+        data.versionName.size() <= 40 &&
+        data.releaseNotes is string &&
+        data.releaseNotes.size() <= 1000 &&
+        data.updatedAtEpochMs is int &&
+        data.updatedAtEpochMs >= 0;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User account profiles (PII-protected: owner-read/write, admin-read/list)
+    match /users/{userId} {
+      allow get: if isAdmin() || isOwner(userId);
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.userId == userId;
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAtEpochMs == resource.data.createdAtEpochMs;
+      allow delete: if false;
+    }
+
+    // User-submitted feedback (owner-create/read, admin-read/moderate/delete)
+    match /feedback/{feedbackId} {
+      allow get, list: if isAdmin() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidFeedback(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Public app release metadata for /download (admin-managed, public single-doc get)
+    match /config/appRelease {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+        isValidAppRelease(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Default Deny-All Fallback
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

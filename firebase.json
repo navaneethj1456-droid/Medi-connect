@@ -1,0 +1,33 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json",
+    "database": "(default)",
+    "location": "asia-south1"
+  },
+  "hosting": {
+    "site": "mediconnect-care-1456",
+    "public": "admin-portal/public",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "cleanUrls": true,
+    "trailingSlash": false
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "MediConnect",
+        "supportEmail": "navaneeth.j1456@gmail.com",
+        "authorizedRedirectUris": [
+          "https://mediconnect-care-1456.firebaseapp.com/__/auth/handler",
+          "https://mediconnect-care-1456.web.app/__/auth/handler",
+          "http://localhost:5000/__/auth/handler"
+        ]
+      }
+    }
+  }
+}
