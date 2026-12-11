@@ -31,3 +31,6 @@ app/keystore/
 
 # Node / Web dependencies
 **/node_modules/
+
+# Nested GitHub clone folder (avoid tracking as submodule)
+Medi-connect/
