@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MediConnect Admin Portal</title>
+  <meta name="theme-color" content="#0d7377" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="auth-screen" class="auth-container">
+    <div class="auth-card">
+      <div class="brand-badge">+</div>
+      <h1>MediConnect Admin Portal</h1>
+      <p class="subtitle">Sign in as administrator (<code>navaneeth.j1456@gmail.com</code>) to view registered users, user IDs, ratings, and client feedback.</p>
+
+      <div id="auth-error" class="alert hidden"></div>
+
+      <button id="google-signin-btn" class="btn btn-primary btn-full">
+        Sign in with Google
+      </button>
+
+      <div class="divider"><span>or use email &amp; password</span></div>
+
+      <form id="email-login-form" class="form-stack">
+        <label>
+          <span>Admin Email</span>
+          <input type="email" id="admin-email" value="navaneeth.j1456@gmail.com" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" id="admin-password" placeholder="Enter password" required />
+        </label>
+        <button type="submit" class="btn btn-secondary btn-full">Sign In with Email</button>
+      </form>
+
+      <div style="margin-top: 16px; font-size: 12px; color: var(--muted);">
+        <a href="/download">Open MediConnect App Download Page</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="dashboard-screen" class="hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-badge small">+</div>
+        <div>
+          <div class="topbar-title">MediConnect Admin Portal</div>
+          <div class="topbar-subtitle">Real-time Users, Ratings &amp; Client Feedback</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="install-pwa-btn" class="btn btn-secondary hidden">Install Admin App</button>
+        <span id="admin-user-chip" class="user-chip"></span>
+        <button id="signout-btn" class="btn btn-outline">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="permission-banner" class="alert hidden"></div>
+
+      <section class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Registered Users</div>
+          <div id="stat-users" class="stat-value">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Feedback Entries</div>
+          <div id="stat-feedback" class="stat-value">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Average Rating</div>
+          <div id="stat-avg-rating" class="stat-value">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">5-Star Reviews</div>
+          <div id="stat-five-star" class="stat-value">0</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="feedback">Ratings &amp; Feedback</button>
+            <button class="tab-btn" data-tab="users">Registered Users</button>
+            <button class="tab-btn" data-tab="hosting">App Hosting</button>
+          </div>
+          <div class="controls" id="filter-controls">
+            <input type="search" id="search-input" placeholder="Search by User ID, Name, Email, or Comment..." />
+            <select id="rating-filter">
+              <option value="all">All Ratings</option>
+              <option value="5">5 Stars</option>
+              <option value="4">4 Stars</option>
+              <option value="3">3 Stars</option>
+              <option value="2">2 Stars</option>
+              <option value="1">1 Star</option>
+            </select>
+            <button id="export-csv-btn" class="btn btn-outline">Export CSV</button>
+          </div>
+        </div>
+
+        <div id="feedback-tab" class="tab-content">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rating</th>
+                  <th>User Name &amp; ID</th>
+                  <th>Topic</th>
+                  <th>Feedback Comment</th>
+                  <th>Submitted</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="feedback-tbody"></tbody>
+            </table>
+          </div>
+          <div id="feedback-empty" class="empty-state hidden">No feedback submissions yet.</div>
+        </div>
+
+        <div id="users-tab" class="tab-content hidden">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>User ID</th>
+                  <th>Full Name</th>
+                  <th>Email</th>
+                  <th>Phone</th>
+                  <th>Registered</th>
+                  <th>Last Login</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+          <div id="users-empty" class="empty-state hidden">No registered users yet.</div>
+        </div>
+
+        <div id="hosting-tab" class="tab-content hidden">
+          <div class="form-stack" style="max-width: 640px;">
+            <p class="subtitle" style="margin-bottom: 4px; text-align: left;">
+              Publish your <code>MediConnect-v1.0.0-release.apk</code> link (from GitHub Releases, Google Drive, or Firebase App Distribution) so anyone visiting
+              <a href="/download" target="_blank"><code>https://mediconnect-care-1456.web.app/download</code></a> can download the app.
+            </p>
+            <label>
+              <span>APK Direct Download URL</span>
+              <input type="url" id="apk-url-input" placeholder="https://github.com/.../MediConnect-v1.0.0-release.apk" />
+            </label>
+            <label>
+              <span>App Version</span>
+              <input type="text" id="apk-version-input" value="1.0.0" />
+            </label>
+            <label>
+              <span>Release Notes</span>
+              <input type="text" id="apk-notes-input" placeholder="Camera scanner, 5 languages, nearby hospital map, reminders" />
+            </label>
+            <div style="display: flex; gap: 10px; align-items: center;">
+              <button id="save-release-btn" class="btn btn-primary">Save Download Link</button>
+              <span id="release-save-status" style="font-size: 13px; color: var(--primary);"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

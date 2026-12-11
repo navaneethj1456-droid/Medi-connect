@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "707792547009",
+    "project_id": "mediconnect-care-1456",
+    "storage_bucket": "mediconnect-care-1456.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:707792547009:android:05a6891395acd9b638f840",
+        "android_client_info": {
+          "package_name": "com.medpulse.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDKPdobIlW0I3PfhXPy15Gsh2MWs2NA0kw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,33 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+*/build/
+
+# Firebase CLI local cache
+.firebase/
+
+# Local environment / SDK paths
+local.properties
+
+# Android Studio / VS Code / OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# Build outputs & archives (host APKs via GitHub Releases instead)
+*.apk
+*.aab
+*.ap_
+*.zip
+
+# Release signing keys (never commit private keystores)
+*.jks
+*.keystore
+app/keystore/
+
+# Node / Web dependencies
+**/node_modules/
